@@ -145,7 +145,13 @@ func (m *Machine) Run(n uint32) State {
 					m.ashc(ir)
 				case 4:
 					m.xor(ir)
-				default: // the floating instruction set and the commercial one
+				case 5: // the floating instruction set, 075000 to 075037
+					if ir&0o740 == 0 {
+						m.fis(ir)
+					} else {
+						m.traps |= trapReserved
+					}
+				default: // the commercial instruction set
 					m.traps |= trapReserved
 				}
 			case c == 0o00: // 000000 to 007777, the branches taken out

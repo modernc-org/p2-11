@@ -403,7 +403,7 @@ def systematic(rnd, scale):
         for _ in range(2 * scale):
             add(Case(rnd, ir, user=rnd.random() < 0.3), steps=2)
     for ir in (0o000007, 0o000010, 0o000077, 0o000210, 0o000227, 0o000230, 0o000237,
-               0o007000, 0o007777, 0o075000, 0o075037, 0o076000, 0o076777, 0o106400,
+               0o007000, 0o007777, 0o075040, 0o075777, 0o076000, 0o076777, 0o106400,
                0o106700, 0o107000, 0o107777, 0o170000, 0o177777, 0o170011):
         add(Case(rnd, ir), steps=2)
         add(Case(rnd, ir, user=True), steps=2)
@@ -714,6 +714,129 @@ def ends(rnd, scale):
     return cases
 
 
+FADD, FSUB, FMUL, FDIV = 0o075000, 0o075010, 0o075020, 0o075030
+FLOAT_VECTOR = 0o244
+
+
+def number(rnd, near=None):
+    """A number of the floating instruction set, as its two words: 0, a 0 that
+    has bits beside its exponent of 0, or a number with an exponent near the
+    exponent near if one is given, at the ends of the range now and then, and
+    a fraction that is all zeros or all ones now and then."""
+    k = rnd.random()
+    if k < 0.06:
+        return 0, 0
+    sign = rnd.randrange(2) << 15
+    if k < 0.12:
+        return sign | rnd.randrange(1, 0o200), word(rnd)
+    if near is not None and rnd.random() < 0.7:
+        e = near - rnd.choice((-2, -1, 0, 0, 1, 1, 2, 3, 8, 23, 24, 25, 26, 30, 40))
+    elif rnd.random() < 0.15:
+        e = rnd.choice((1, 2, 3, 0o177, 0o200, 0o201, 0o375, 0o376, 0o377))
+    else:
+        e = 0o200 + rnd.randrange(-30, 31)
+    e = max(1, min(0o377, e))
+    f = rnd.choice((0, 0o37777777, rnd.randrange(0o40000000), rnd.randrange(0o40000000)))
+    return sign | e << 7 | f >> 16, f & 0o177777
+
+
+def zero(hi):
+    return hi >> 7 & 0o377 == 0
+
+
+def floating(rnd, scale):
+    """The cases of the floating instruction set: the four instructions on
+    numbers of every kind, their results too large, too small and divided by
+    0, through every register, at addresses that are not there, with the
+    trace bit, in the user's mode, and with the unit on. Each sets the vector
+    of the trap at 244 itself, which leaves the others as they were; and they
+    have random choices of their own.
+
+    SimH tests a divisor for 0 by all of its bits where the KE11-F takes any
+    number whose exponent is 0 for 0, so a divisor whose exponent is 0 and
+    whose other bits are not is left out. And SimH has a page written when it
+    looks whether it admits writing the result, where the KE11-F has it
+    written when it writes, which a result that traps does not: so the unit is
+    on only for results that are had."""
+    cases = []
+
+    def add(c, steps=1):
+        c.steps = steps
+        cases.append(c)
+        return c
+
+    def case(op, r, user=False, at=None, near=True, safe=False):
+        """A case of op on the register r, which points at at: two numbers,
+        the second near the first now and then, and if safe two whose result
+        is had."""
+        c = Case(rnd, op | r, user=user)
+        c.mem[FLOAT_VECTOR] = HANDLERS + FLOAT_VECTOR
+        c.mem[FLOAT_VECTOR + 2] = 0o340 | 0o11
+        c.mem[HANDLERS + FLOAT_VECTOR] = NOP
+        while True:
+            ah, al = number(rnd)
+            bh, bl = number(rnd, ah >> 7 & 0o377 if near and not zero(ah) else None)
+            if op == FDIV and zero(bh) and (bh != 0 or bl != 0) and bh & 0o100000 == 0:
+                continue
+            if safe and not (0o140 < ah >> 7 & 0o377 < 0o240 and 0o140 < bh >> 7 & 0o377 < 0o240):
+                continue
+            break
+        if r == 7:
+            for v in (bh, bl, ah, al):
+                c.extend(v)
+            return c
+        if at is None:
+            at = DATA + 2 * rnd.randrange(0o370)
+        for i, v in enumerate((bh, bl, ah, al)):
+            c.poke(at + 2 * i, v)
+        if r == 6:
+            c.set_sp(at)
+        else:
+            c.r[r] = at
+        return c
+
+    ops = (FADD, FSUB, FMUL, FDIV)
+    for _ in range(scale):
+        # Numbers of every kind, and the traps their results end in, which
+        # the second step takes.
+        for op in ops:
+            for _ in range(40):
+                add(case(op, rnd.randrange(6)), steps=rnd.choice((1, 1, 2)))
+        # Every register, the stack pointer and the program counter among
+        # them, in both modes.
+        for op in ops:
+            for r in range(8):
+                add(case(op, r, user=rnd.random() < 0.3, near=False))
+        # Addresses that are not there or odd: the first word, and the first
+        # word of the first operand, beyond the end of memory.
+        for op in ops:
+            add(case(op, rnd.randrange(6), at=DATA + 2 * rnd.randrange(0o370) + 1), steps=2)
+            add(case(op, rnd.randrange(6), at=MEMORY), steps=2)
+            add(case(op, rnd.randrange(6), at=MEMORY - 4), steps=2)
+        # The trace bit, on results that are had and on those that trap.
+        for op in ops:
+            for _ in range(3):
+                c = add(case(op, rnd.randrange(6)), steps=2)
+                c.psw |= 0o20
+        # The unit on: the operands in page 1, which is elsewhere, and is
+        # all there, or read-only, which aborts the reading of the first
+        # operand, or ends before it.
+        for op in ops:
+            for pdr in (FULL, FULL, 0o77402, 0o000006):
+                user = rnd.random() < 0.4
+                at = PAGE + (0o74 if pdr == 0o000006 else 2 * rnd.randrange(0o3770))
+                c = add(case(op, rnd.randrange(6), user=user, safe=True), steps=rnd.choice((1, 2)))
+                c.manage()
+                for mode in (KERNEL, USER):
+                    c.page(mode, 1, ELSEWHERE[0], pdr)
+                r = c.ir & 7
+                for i in range(4):
+                    v = c.mem.pop(c.r[r] + 2 * i)
+                    c.poke(at + 2 * i, v, c.mode())
+                c.r[r] = at
+    return cases
+
+
 def scattered(rnd, n):
     """Cases that are whatever sixteen bits come up."""
     cases = []
@@ -738,7 +861,7 @@ def run(simh, cases):
     when it stopped, the registers, the words of memory that are not zero,
     and the registers of the memory management."""
     lines = [
-        'set cpu 11/40', 'set cpu 56K',
+        'set cpu 11/40', 'set cpu 56K', 'set cpu fis',
     ]
     for dev in 'rha ptr ptp lpt dz rk rl hk rx rp rq tm tq rom'.split():
         lines.append('set %s disabled' % dev)
@@ -857,7 +980,8 @@ def table(cases, version, args):
         '// Code generated by scripts/vectors.py -n %d -scale %d -seed %d; DO NOT EDIT.' %
         (args.n, args.scale, args.seed),
         '//',
-        '// The reference is the 11/40 of SimH, %s.' % version,
+        '// The reference is the 11/40 of SimH, %s, with the floating' % version,
+        '// instruction set, which scripts/tools.sh mends.',
         '',
         '// vectors is the cases, one after another. A case is how many steps it',
         '// takes, whether the last of them is a HALT and how many words it names;',
@@ -912,6 +1036,7 @@ def main():
         if not c.io and rnd.random() < 0.125:
             c.manage()
     cases += ends(random.Random('ends %d' % args.seed), args.scale)
+    cases += floating(random.Random('floating %d' % args.seed), args.scale)
     version = run(args.simh, cases)
     kept = [c for c in cases if usable(c)]
     new = args.o + '.new.ogo'

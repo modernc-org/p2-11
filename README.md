@@ -82,6 +82,7 @@ recording.
 | | |
 | --- | --- |
 | KD11-A processor with the KE11-E extended instruction set | there |
+| KE11-F floating instruction set | there |
 | traps, interrupts, the trace bit, the stack limit | there |
 | DL11 console, on the serial line the program is loaded through | there |
 | KW11-L line clock | there |
@@ -112,9 +113,10 @@ an empty line. The program's capitals are its own pieces, black.
 ![Unix V6 on the board's screen: the moves of a Ruy Lopez and the chess board as V6's chess prints it](v6-chess.jpg)
 
 The processor is tested against the PDP-11/40 of
-[SimH](https://opensimh.org): 2902 cases of a machine before an instruction and
-after it, 522 of them the memory management's, on the board and on the machine
-the program is written on. A sweep of 15,685 more agrees as well. The disk is tested against SimH's too, with a
+[SimH](https://opensimh.org): 3134 cases of a machine before an instruction and
+after it, 522 of them the memory management's and 232 the floating instruction
+set's, on the board and on the machine the program is written on. A sweep of
+15,685 more agrees as well. The disk is tested against SimH's too, with a
 program of 35 steps, [mac/disk.mac](mac/disk.mac). And so is all of it: a talk
 with RT-11 in which a file is copied, compared and deleted says on the board
 what it says in SimH, and leaves on the card what SimH leaves in its file;

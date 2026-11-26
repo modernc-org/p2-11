@@ -19,6 +19,7 @@ const (
 	trapTRAP                 // the TRAP instructions
 	trapTrace                // an instruction executed with the trace bit set
 	trapStack                // the kernel's stack pointer below the limit
+	trapFloat                // a floating instruction's result that cannot be had
 
 	trapCount = iota
 
@@ -33,7 +34,7 @@ const (
 )
 
 // trapVector is where each trap's new program counter and status word are.
-var trapVector = [trapCount]uint16{0o004, 0o004, 0o250, 0o004, 0o010, 0o014, 0o020, 0o030, 0o034, 0o014, 0o004}
+var trapVector = [trapCount]uint16{0o004, 0o004, 0o250, 0o004, 0o010, 0o014, 0o020, 0o030, 0o034, 0o014, 0o004, 0o244}
 
 // trapClears is what taking each trap withdraws besides the trap itself. An
 // access that failed ends the instruction, so what the instruction would have
@@ -50,6 +51,7 @@ var trapClears = [trapCount]uint16{
 	trapTRAP | trapTrace,
 	trapTrace,
 	trapStack,
+	trapFloat,
 }
 
 // due takes the traps that are requested and the interrupts that are due,

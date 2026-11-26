@@ -195,7 +195,7 @@ func there(t *testing.T, pack []byte, talk []line) []byte {
 	if err := os.WriteFile(image, pack, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	lines := []string{"set cpu 11/40", "set cpu 256K"} // 248 KB, all an 11/40 can have
+	lines := []string{"set cpu 11/40", "set cpu 256K", "set cpu fis"} // 248 KB, all an 11/40 can have, and its FIS
 	for _, device := range strings.Fields("rha ptr ptp lpt dz rl hk rx rp rq tm tq rom") {
 		lines = append(lines, "set "+device+" disabled")
 	}

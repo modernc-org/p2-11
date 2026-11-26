@@ -1,0 +1,163 @@
+// Copyright 2026 The p2-11 Authors. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// The floating instruction set, KE11-F: FADD, FSUB, FMUL and FDIV.
+//
+// A number is two words: in the first the sign, eight bits of exponent in
+// excess 200 and the upper seven bits of the fraction, in the second its lower
+// sixteen. The fraction has 24 bits and is a half or more and less than 1, so
+// its first bit, always 1, is not in the words. A number whose exponent is 0 is
+// 0, whatever else its words hold, and the 0 an instruction makes is two words
+// of zeros.
+//
+// The register points at the second operand and, four bytes on, at the first,
+// whose place the result takes; it then points at the result. A result too
+// large for the words or too small traps through 244 instead, and so does a
+// division by 0, leaving the operands and the register as they were.
+//
+// A result is what the operation makes of the operands exactly, its fraction
+// rounded to 24 bits, a half away from 0, as SimH has it. The KE11-F, its
+// manual says, keeps two bits beyond the fraction and rounds on the first.
+
+// A floating is a number taken apart: its sign, its fraction with the first
+// bit in it, and the power of two the fraction is multiplied by. Its fraction
+// is 0 for the number 0.
+type floating struct {
+	negative bool
+	exp      int
+	frac     uint64
+}
+
+// unpack takes apart the number in the words hi and lo.
+func unpack(hi, lo uint16) floating {
+	e := int(hi >> 7 & 0o377)
+	if e == 0 {
+		return floating{}
+	}
+	return floating{hi&0o100000 != 0, e - 0o200 - 24, uint64(hi&0o177)<<16 | uint64(lo) | 1<<23}
+}
+
+// round rounds the fraction of f to 24 bits, a half away from 0.
+func round(f floating) floating {
+	if f.frac == 0 {
+		return floating{}
+	}
+	n := 0
+	for f.frac>>uint(n) != 0 {
+		n++
+	}
+	switch {
+	case n > 24:
+		half := f.frac >> uint(n-25) & 1
+		f.frac >>= uint(n - 24)
+		f.exp += n - 24
+		f.frac += half
+		if f.frac == 1<<24 {
+			f.frac >>= 1
+			f.exp++
+		}
+	case n < 24:
+		f.frac <<= uint(24 - n)
+		f.exp -= 24 - n
+	}
+	return f
+}
+
+// add answers the sum of a and b, not rounded.
+func add(a, b floating) floating {
+	switch {
+	case a.frac == 0:
+		return b
+	case b.frac == 0:
+		return a
+	case b.exp > a.exp || b.exp == a.exp && b.frac > a.frac:
+		a, b = b, a
+	}
+
+	// What is that much smaller than a cannot make a rounded otherwise.
+	d := a.exp - b.exp
+	if d > 40 {
+		return a
+	}
+	a.frac <<= uint(d)
+	a.exp = b.exp
+	if a.negative == b.negative {
+		a.frac += b.frac
+	} else {
+		a.frac -= b.frac
+	}
+	return a
+}
+
+// fis executes FADD, FSUB, FMUL or FDIV.
+func (m *Machine) fis(ir uint16) {
+	r := ir & 7
+	at := m.R[r]
+	bh := m.read(at, 2, dati)
+	if m.traps&aborts != 0 {
+		return
+	}
+	bl := m.read(at+2, 2, dati)
+	if m.traps&aborts != 0 {
+		return
+	}
+	ah := m.read(at+4, 2, datip)
+	if m.traps&aborts != 0 {
+		return
+	}
+	al := m.read(at+6, 2, datip)
+	if m.traps&aborts != 0 {
+		return
+	}
+
+	a, b := unpack(ah, al), unpack(bh, bl)
+	var f floating
+	switch ir >> 3 & 3 {
+	case 0: // FADD
+		f = add(a, b)
+	case 1: // FSUB
+		b.negative = !b.negative
+		f = add(a, b)
+	case 2: // FMUL
+		if a.frac != 0 && b.frac != 0 {
+			f = floating{a.negative != b.negative, a.exp + b.exp, a.frac * b.frac}
+		}
+	default: // FDIV
+		if b.frac == 0 {
+			m.psw = m.psw&^flags | flagN | flagV | flagC
+			m.traps |= trapFloat
+			return
+		}
+		if a.frac != 0 {
+			f = floating{a.negative != b.negative, a.exp - b.exp - 40, a.frac << 40 / b.frac}
+		}
+	}
+
+	f = round(f)
+	e := f.exp + 0o200 + 24
+	var hi, lo, cc uint16
+	switch {
+	case f.frac == 0:
+		cc = flagZ
+	case e > 0o377:
+		m.psw = m.psw&^flags | flagV
+		m.traps |= trapFloat
+		return
+	case e < 1:
+		m.psw = m.psw&^flags | flagN | flagV
+		m.traps |= trapFloat
+		return
+	default:
+		hi = uint16(e)<<7 | uint16(f.frac>>16)&0o177
+		lo = uint16(f.frac)
+		if f.negative {
+			hi |= 0o100000
+			cc = flagN
+		}
+	}
+	m.write(at+4, 2, hi)
+	m.write(at+6, 2, lo)
+	m.R[r] = at + 4
+	m.psw = m.psw&^flags | cc
+}

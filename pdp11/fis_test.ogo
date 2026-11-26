@@ -1,0 +1,95 @@
+// Copyright 2026 The p2-11 Authors. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+import "testing"
+
+// What the vectors cannot hold of the floating instruction set: numbers
+// worked out by hand; a divisor that is 0 by its exponent alone, which SimH
+// takes for a number; and a page that a result that traps leaves unwritten,
+// which SimH has written.
+
+// floatAt is where the operands are: the second, and four bytes on the first.
+const floatAt = 0o20000
+
+// fis has tm execute op on R0, which points at the operands b and a, and then
+// the HALT after it, or the HALT the trap through 244 leads to.
+func fis(op uint16, b, a [2]uint16) {
+	fresh([]uint16{op, 0})
+	tm.Deposit(0o244, 0o3400)
+	tm.Deposit(0o246, 0o340)
+	tm.Deposit(floatAt, b[0])
+	tm.Deposit(floatAt+2, b[1])
+	tm.Deposit(floatAt+4, a[0])
+	tm.Deposit(floatAt+6, a[1])
+	tm.R[0] = floatAt
+}
+
+// check fails the test unless got is want, saying what it is of.
+func check(t *testing.T, what, part string, got, want uint16) {
+	if got != want {
+		printf("%s, %s %06o, want %06o\n", what, part, got, want)
+		t.Fail()
+	}
+}
+
+// result fails the test unless the instruction has had its result, the words
+// hi and lo, with the condition codes cc.
+func result(t *testing.T, what string, hi, lo, cc uint16) {
+	tm.Run(2)
+	v, _ := tm.Examine(floatAt + 4)
+	check(t, what, "its first word", v, hi)
+	v, _ = tm.Examine(floatAt + 6)
+	check(t, what, "its second word", v, lo)
+	check(t, what, "R0", tm.R[0], floatAt+4)
+	check(t, what, "the condition codes", tm.PSW()&flags, cc)
+	check(t, what, "PC after the HALT", tm.R[7], 0o1004)
+}
+
+// trapped fails the test unless the instruction has trapped through 244 with
+// the condition codes cc, leaving its first operand, the words hi and lo, and
+// R0 as they were.
+func trapped(t *testing.T, what string, hi, lo, cc uint16) {
+	tm.Run(2)
+	check(t, what, "PC after the handler's HALT", tm.R[7], 0o3402)
+	v, _ := tm.Examine(0o776)
+	check(t, what, "the status word pushed", v, cc)
+	v, _ = tm.Examine(0o774)
+	check(t, what, "the program counter pushed", v, 0o1002)
+	v, _ = tm.Examine(floatAt + 4)
+	check(t, what, "the first operand's first word", v, hi)
+	v, _ = tm.Examine(floatAt + 6)
+	check(t, what, "its second word", v, lo)
+	check(t, what, "R0", tm.R[0], floatAt)
+}
+
+func TestFloating(t *testing.T) {
+	one := [2]uint16{0o040200, 0}
+	three := [2]uint16{0o040500, 0}
+	fis(0o075000, one, [2]uint16{0o140400, 0}) // FADD: -2.0 + 1.0
+	result(t, "-2.0 + 1.0", 0o140200, 0, flagN)
+	fis(0o075020, [2]uint16{0o040300, 0}, [2]uint16{0o140400, 0}) // FMUL: -2.0 * 1.5
+	result(t, "-2.0 * 1.5", 0o140500, 0, flagN)
+	fis(0o075030, three, one) // FDIV: 1.0 / 3.0, rounded up
+	result(t, "1.0 / 3.0", 0o037652, 0o125253, 0)
+	fis(0o075010, three, three) // FSUB: 3.0 - 3.0
+	result(t, "3.0 - 3.0", 0, 0, flagZ)
+
+	// A divisor whose exponent is 0 is 0, whatever its other bits are.
+	fis(0o075030, [2]uint16{0o000001, 0o000002}, one)
+	trapped(t, "1.0 / 0", 0o040200, 0, flagN|flagV|flagC)
+
+	// A result that traps writes nothing, and the page it would have been
+	// written to is not written; one that is had is.
+	biggest := [2]uint16{0o077777, 0o177777}
+	fis(0o075020, biggest, biggest)
+	mapped()
+	trapped(t, "the biggest squared", 0o077777, 0o177777, flagV)
+	v, _ := tm.Examine(0o172302)
+	expect(t, "page 1's descriptor after a result that traps", v, 0o077406)
+	fis(0o075000, one, one)
+	mapped()
+	result(t, "1.0 + 1.0", 0o040400, 0, 0)
+	v, _ = tm.Examine(0o172302)
+	expect(t, "page 1's descriptor after a result that is had", v, 0o077506)
+}
