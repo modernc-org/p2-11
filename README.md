@@ -15,7 +15,10 @@ PDP-11.
 The processor, the console, the line clock, the disk and the memory
 management are there, with 248 KB of memory, and two systems run from a pack
 on the SD card: RT-11 V4, and Unix V6, which logs in, compiles a C program
-with its own compiler and runs it, on the board as in SimH.
+with its own compiler and runs it, on the board as in SimH. Under RT-11 runs
+NBS Pascal, a compiler of the 1970s, which does its REAL arithmetic in the
+11/40's floating instruction set: [PASCAL.md](PASCAL.md) says how to get
+there.
 
 The instructions a program mostly executes are executed by a core in the
 Propeller's own assembly, on a cog of its own, which OctoGo carries as a Spin2
@@ -90,6 +93,7 @@ recording.
 | RK11 disk with RK05 drives, a file on the SD card for a pack | there |
 | RT-11 V4, the single job monitor | runs |
 | Unix V6 | runs, and compiles |
+| NBS Pascal, under RT-11 | runs: it builds itself, and compiles, links and runs programs ([PASCAL.md](PASCAL.md)) |
 | KT11-D memory management, 248 KB | there |
 | a VT100 on a VGA monitor of its own, for the console | begun: what the console sends is on the screen as on a VT100, on a monitor on the board; there is no keyboard yet |
 
@@ -120,8 +124,9 @@ set's, on the board and on the machine the program is written on. A sweep of
 program of 35 steps, [mac/disk.mac](mac/disk.mac). And so is all of it: a talk
 with RT-11 in which a file is copied, compared and deleted says on the board
 what it says in SimH, and leaves on the card what SimH leaves in its file;
-and a talk with Unix V6 in which a C program is written, compiled and run
-says on the board what it says in SimH.
+a talk with Unix V6 in which a C program is written, compiled and run
+says on the board what it says in SimH; and so does one with RT-11 in which
+NBS Pascal is built and programs are compiled and run.
 
 Where it is not an 11/40: an interrupt a device asks for is taken when the
 machine next asks the devices, every 32 instructions, every 256 with the core,
@@ -171,7 +176,8 @@ scripts/card.py put RK0.DSK RK0.DSK      # a pack onto the card, through the boa
 | [mac](mac) | the PDP-11 programs it carries, in MACRO-11 and assembled |
 | [vt100](vt100) | a VT100's screen: what a host's characters and sequences do to it |
 | [vga](vga) | that screen on a VGA monitor, with [Eric Smith's tile driver](https://github.com/totalspectrum/p2_vga_text) and Unscii's font |
-| [scripts](scripts) | what makes the test vectors, assembles the programs, makes the font, runs the tests under Go, and draws the logo |
+| [pascal](pascal) | programs in Pascal, for NBS Pascal under RT-11 on the machine |
+| [scripts](scripts) | what makes the test vectors, assembles the programs, makes the font, makes the pack NBS Pascal is on, runs the tests under Go, and draws the logo |
 
 The cogs share memory and no lock: every variable a device's cog shares with
 the machine is written by one of them only, and the machine's cog and the
@@ -211,7 +217,8 @@ sum RK0.DSK RK0.DSK` says which of its blocks differ from the image.
 
 None is in this repository and none will be. What runs on a PDP-11 is, for the
 most part, not free to pass on; what is, the early Unix versions among it, is
-fetched from where it is kept.
+fetched from where it is kept. [PASCAL.md](PASCAL.md) says where RT-11 V4 and
+NBS Pascal are, and how they go onto the card.
 
 Unix V6 is in SimH's software kits, as
 [uv6swre.zip](https://simh.trailing-edge.com/kits/uv6swre.zip): four RK05 packs,

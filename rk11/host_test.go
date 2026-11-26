@@ -10,8 +10,9 @@ package rk11
 // This file is Go and no OctoGo. scripts/twin.sh puts it beside the twin of
 // the package, and the board never sees it. Neither the pack nor SimH is
 // part of the repository, and without them there is no test. P2_11_ROOT is
-// where the repository is, which scripts/twin.sh says; the pack is
-// guest/RK0.DSK there, and SimH tools/simh/BIN/pdp11.
+// where the repository is, which scripts/twin.sh says; the packs are
+// guest/RK0.DSK there, guest/UNIX0.DSK and guest/PASCAL.DSK, and SimH
+// tools/simh/BIN/pdp11.
 
 import (
 	"bytes"
@@ -79,6 +80,22 @@ var rt11 = []line{
 	{"free slots\r\n\r\n\r\n.", ""},
 }
 
+// pascal is a talk with RT-11 V4 in which NBS Pascal is built on the pack in
+// drive 1, which scripts/pascal.py makes of its kit, and the programs of
+// pascal/ are compiled, linked and run, the last of them in the floating
+// instruction set. The kit's maze, on the pack as well, is not run: it takes
+// its seed from a sum of memory, the time of day among it. The packs are not
+// compared afterwards: the library the talk makes has the time it was made
+// at in it, and the swap file of RT-11 what memory held.
+var pascal = []line{
+	{"D 56=0\r\n\r\n.", "@RK1:BUILD\r"},
+	{"PASS2 PASS2,PASLIB\r\n\r\n.", "@PASCAL\r"},
+	{"SET USR NOSWAP\r\n\r\n.", "@HELLO\r"},
+	{"hello, world\r\n\r\n.", "@TOUR\r"},
+	{"colours in the set:  2\r\n\r\n.", "@ROOTS\r"},
+	{" 10    3.162278    3.162278    2.302585\r\n\r\n.", ""},
+}
+
 // v6 is a talk with Unix V6, which begins with the kernel of SimH's kit that
 // was made for the 11/40, on the kit's root pack with its free list mended,
 // which CLAUDE.md tells of. A program is written, compiled and run. Nothing
@@ -115,12 +132,12 @@ func guest(t *testing.T, name string) []byte {
 	return data
 }
 
-// here has the machine under test begin with the pack and holds the talk
-// with it. It answers what the console has said, and leaves the pack as the
-// talk has left it. This test is all the cogs there are: for every 2000
-// instructions a cycle of the line passes, and what the console has to say
-// leaves.
-func here(t *testing.T, pack []byte, talk []line) []byte {
+// here has the machine under test begin with the packs, in drives 0 and on,
+// and holds the talk with it. It answers what the console has said, and
+// leaves the packs as the talk has left them. This test is all the cogs
+// there are: for every 2000 instructions a cycle of the line passes, and
+// what the console has to say leaves.
+func here(t *testing.T, talk []line, packs ...[]byte) []byte {
 	var (
 		machine pdp11.Machine
 		console dl11.Line
@@ -131,7 +148,9 @@ func here(t *testing.T, pack []byte, talk []line) []byte {
 	machine.Memory(make([]uint16, pdp11.MaxWords)) // all there is, as SimH is given
 	console.Pace(&machine, 1000)
 	disk.Connect(&machine, 0)
-	disk.Attach(0, &file{pack}, false)
+	for i, pack := range packs {
+		disk.Attach(i, &file{pack}, false)
+	}
 	if !machine.Attach(&clock, 0o177546, kw11.Size, 6) ||
 		!machine.Attach(&disk, 0o177400, Size, 5) ||
 		!machine.Attach(&console, 0o177560, dl11.Size, 4) {
@@ -154,7 +173,7 @@ func here(t *testing.T, pack []byte, talk []line) []byte {
 				said.WriteByte(console.Next() & 0x7f)
 				console.Sent()
 			}
-			if state == pdp11.Halted || state == pdp11.Faulted || n == 50000 {
+			if state == pdp11.Halted || state == pdp11.Faulted || n == 200000 {
 				t.Errorf("waiting for %q: state %d, PC %06o, after %d instructions",
 					l.cue, state, machine.R[7], machine.Count)
 				return said.Bytes()
@@ -182,27 +201,32 @@ func here(t *testing.T, pack []byte, talk []line) []byte {
 	return said.Bytes()
 }
 
-// there has the PDP-11/40 of SimH begin with the pack and holds the talk
-// with it. It answers what the console has said, and leaves the pack as the
-// talk has left it.
-func there(t *testing.T, pack []byte, talk []line) []byte {
+// there has the PDP-11/40 of SimH begin with the packs and holds the talk
+// with it. It answers what the console has said, and leaves the packs as the
+// talk has left them.
+func there(t *testing.T, talk []line, packs ...[]byte) []byte {
 	simh := filepath.Join(os.Getenv("P2_11_ROOT"), "tools", "simh", "BIN", "pdp11")
 	if _, err := os.Stat(simh); err != nil {
 		t.Skip("no SimH to compare with: ", err)
 	}
 	dir := t.TempDir()
-	image := filepath.Join(dir, "rk0.dsk")
-	if err := os.WriteFile(image, pack, 0o600); err != nil {
-		t.Fatal(err)
+	images := make([]string, len(packs))
+	for i, pack := range packs {
+		images[i] = filepath.Join(dir, fmt.Sprintf("rk%d.dsk", i))
+		if err := os.WriteFile(images[i], pack, 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
 	lines := []string{"set cpu 11/40", "set cpu 256K", "set cpu fis"} // 248 KB, all an 11/40 can have, and its FIS
 	for _, device := range strings.Fields("rha ptr ptp lpt dz rl hk rx rp rq tm tq rom") {
 		lines = append(lines, "set "+device+" disabled")
 	}
-	for n := 1; n < 8; n++ {
+	for n := len(packs); n < 8; n++ {
 		lines = append(lines, fmt.Sprintf("set rk%d disabled", n))
 	}
-	lines = append(lines, "attach rk0 "+image)
+	for i, image := range images {
+		lines = append(lines, fmt.Sprintf("attach rk%d %s", i, image))
+	}
 	for _, l := range talk {
 		then := "echo #END; exit"
 		if l.typed != "" {
@@ -231,11 +255,13 @@ func there(t *testing.T, pack []byte, talk []line) []byte {
 	for i := range body {
 		body[i] &= 0x7f
 	}
-	left, err := os.ReadFile(image)
-	if err != nil || len(left) < len(pack) {
-		t.Fatalf("the pack SimH has left: %d bytes, %v", len(left), err)
+	for i, image := range images {
+		left, err := os.ReadFile(image)
+		if err != nil || len(left) < len(packs[i]) {
+			t.Fatalf("the pack SimH has left in drive %d: %d bytes, %v", i, len(left), err)
+		}
+		copy(packs[i], left)
 	}
-	copy(pack, left)
 	return body
 }
 
@@ -258,7 +284,7 @@ func TestRT11(t *testing.T) {
 	pack := guest(t, "RK0.DSK")
 	ours := bytes.Clone(pack)
 	theirs := bytes.Clone(pack)
-	said := here(t, ours, rt11)
+	said := here(t, rt11, ours)
 	if t.Failed() {
 		t.Fatalf("the console has said:\n%s", said)
 	}
@@ -266,7 +292,7 @@ func TestRT11(t *testing.T) {
 	// The system begins with sending a terminal that is slow what gives it
 	// time, which SimH leaves out.
 	said = bytes.ReplaceAll(said, []byte{0}, nil)
-	differ(t, "what the console has said", said, there(t, theirs, rt11), 60)
+	differ(t, "what the console has said", said, there(t, rt11, theirs), 60)
 	differ(t, "the pack after the talk", ours, theirs, 16)
 	if bytes.Equal(ours, pack) {
 		t.Error("nothing was written to the pack")
@@ -274,13 +300,25 @@ func TestRT11(t *testing.T) {
 	t.Logf("the console has said:\n%s", said)
 }
 
-func TestV6(t *testing.T) {
-	pack := guest(t, "UNIX0.DSK")
-	said := here(t, bytes.Clone(pack), v6)
+func TestPascal(t *testing.T) {
+	rt11 := guest(t, "RK0.DSK")
+	nbs := guest(t, "PASCAL.DSK")
+	said := here(t, pascal, bytes.Clone(rt11), bytes.Clone(nbs))
 	if t.Failed() {
 		t.Fatalf("the console has said:\n%s", said)
 	}
 	said = bytes.ReplaceAll(said, []byte{0}, nil)
-	differ(t, "what the console has said", said, there(t, bytes.Clone(pack), v6), 60)
+	differ(t, "what the console has said", said, there(t, pascal, bytes.Clone(rt11), bytes.Clone(nbs)), 60)
+	t.Logf("the console has said:\n%s", said)
+}
+
+func TestV6(t *testing.T) {
+	pack := guest(t, "UNIX0.DSK")
+	said := here(t, v6, bytes.Clone(pack))
+	if t.Failed() {
+		t.Fatalf("the console has said:\n%s", said)
+	}
+	said = bytes.ReplaceAll(said, []byte{0}, nil)
+	differ(t, "what the console has said", said, there(t, v6, bytes.Clone(pack)), 60)
 	t.Logf("the console has said:\n%s", said)
 }

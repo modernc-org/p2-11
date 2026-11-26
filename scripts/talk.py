@@ -8,25 +8,30 @@
 The talk is the one of rk11/host_test.go, which that test holds with the
 machine where it runs under Go: what is waited for, and what is typed when it
 has come. This script loads the program onto the board, which begins with the
-pack that is RK0.DSK on its card, and types what the talk says when the
-console has said what the talk waits for. It has the PDP-11/40 of SimH do the
-same with a copy of the pack, and compares what the two consoles have said.
+packs that are RK0.DSK and on on its card, and types what the talk says when
+the console has said what the talk waits for. It has the PDP-11/40 of SimH do
+the same with copies of the packs, and compares what the two consoles have
+said.
 
-The pack is no part of the repository, and neither is SimH, which
-scripts/tools.sh fetches and builds. The pack on the card is written to by a
+The packs are no part of the repository, and neither is SimH, which
+scripts/tools.sh fetches and builds. A pack on the card is written to by a
 talk that writes, and is after it what the copy is that SimH has written to.
 
-Usage: scripts/talk.py [-talk NAME] [-simh PDP11] [-pack FILE] [-port PORT] [-o DIR] [BINARY]
+Usage: scripts/talk.py [-talk NAME] [-simh PDP11] [-pack FILE]... [-port PORT] [-o DIR] [BINARY]
 
-	-talk NAME   which talk of rk11/host_test.go to hold: rt11 (the default)
-	             or v6, whose pack is guest/UNIX0.DSK
+	-talk NAME   which talk of rk11/host_test.go to hold: rt11 (the default);
+	             v6, whose pack is guest/UNIX0.DSK; or pascal, whose packs
+	             are guest/RK0.DSK and guest/PASCAL.DSK, which
+	             scripts/pascal.py makes
 	-simh PDP11  the SimH binary (default $SIMH, or tools/simh/BIN/pdp11)
-	-pack FILE   the pack SimH begins with (default guest/RK0.DSK, or for
-	             the talk with V6 guest/UNIX0.DSK); the board begins with
-	             the RK0.DSK on its card, which scripts/card.py puts there
+	-pack FILE   a pack SimH begins with, in drive 0 and then 1 and on if
+	             there are more (default what the talk wants); the board
+	             begins with RK0.DSK and on on its card, which
+	             scripts/card.py puts there
 	-port PORT   where the board is (default /dev/ttyUSB0)
 	-o DIR       where to leave what the two have said, board.txt and
-	             simh.txt, and the pack as SimH has left it, simh.dsk
+	             simh.txt, and the packs as SimH has left them, simh.dsk
+	             and simh1.dsk and on
 
 The binary is p2-11.binary unless one is named. It is what "ogo build" makes.
 """
@@ -43,7 +48,8 @@ import tempfile
 import time
 
 PACK = 4872 * 512
-PATIENCE = 150  # seconds, for all of the talk
+PATIENCE = {'pascal': 400}  # seconds, for all of the talk, if not 150
+PACKS = {'v6': ['guest/UNIX0.DSK'], 'pascal': ['guest/RK0.DSK', 'guest/PASCAL.DSK']}
 PAUSE = 0.25  # seconds between what is waited for and what is typed, as a person leaves
 
 
@@ -63,18 +69,21 @@ def quoted(s):
     return '"%s"' % s.replace('\\', '\\\\').replace('\r', '\\r').replace('\n', '\\n').replace('"', '\\"')
 
 
-def simh(binary, pack, lines, tmp):
-    """Answer what the console of SimH has said, and the pack as it is
+def simh(binary, packs, lines, tmp):
+    """Answer what the console of SimH has said, and the packs as they are
     left."""
-    image = os.path.join(tmp, 'rk0.dsk')
-    shutil.copy(pack, image)
-    os.chmod(image, 0o600)
+    images = []
+    for i, pack in enumerate(packs):
+        images.append(os.path.join(tmp, 'rk%d.dsk' % i))
+        shutil.copy(pack, images[i])
+        os.chmod(images[i], 0o600)
     ini = ['set cpu 11/40', 'set cpu 256K', 'set cpu fis']  # 248 KB, all an 11/40 can have, and its FIS
     for dev in 'rha ptr ptp lpt dz rl hk rx rp rq tm tq rom'.split():
         ini.append('set %s disabled' % dev)
-    for n in range(1, 8):
+    for n in range(len(packs), 8):
         ini.append('set rk%d disabled' % n)
-    ini.append('attach rk0 %s' % image)
+    for i, image in enumerate(images):
+        ini.append('attach rk%d %s' % (i, image))
     for cue, typed in lines:
         then = 'send %s; go' % quoted(typed) if typed else 'echo #END; exit'
         ini.append('expect %s %s' % (quoted(cue), then))
@@ -83,7 +92,7 @@ def simh(binary, pack, lines, tmp):
     with open(path, 'w') as f:
         f.write('\n'.join(ini) + '\n')
     try:
-        out = subprocess.run([binary, path], capture_output=True, timeout=60).stdout
+        out = subprocess.run([binary, path], capture_output=True, timeout=180).stdout
     except subprocess.TimeoutExpired:
         sys.exit('talk.py: SimH did not come to an end')
     except OSError as e:
@@ -95,11 +104,14 @@ def simh(binary, pack, lines, tmp):
     # says it where the console is.
     out = re.sub(re.escape(path.encode()) + rb'-\d+> [^\n]*\n', b'', out)
     said = out.split(b'#START\n', 1)[1].split(b'#END', 1)[0]
-    with open(image, 'rb') as f:
-        return bytes(b & 0x7f for b in said), f.read()[:PACK]
+    left = []
+    for image in images:
+        with open(image, 'rb') as f:
+            left.append(f.read()[:PACK])
+    return bytes(b & 0x7f for b in said), left
 
 
-def board(binary, port, lines):
+def board(binary, port, lines, patience):
     """Answer what the board has said, from when it was loaded."""
     if subprocess.run(['fuser', '-s', port]).returncode == 0:
         sys.exit('talk.py: %s is busy' % port)
@@ -107,7 +119,7 @@ def board(binary, port, lines):
                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     said = b''
     at = 0
-    end = time.time() + PATIENCE
+    end = time.time() + patience
     try:
         for cue, typed in lines:
             while True:
@@ -148,7 +160,7 @@ def main():
     p = argparse.ArgumentParser(add_help=False)
     p.add_argument('-simh', default=os.environ.get('SIMH', 'tools/simh/BIN/pdp11'))
     p.add_argument('-talk', default='rt11')
-    p.add_argument('-pack')
+    p.add_argument('-pack', action='append')
     p.add_argument('-port', default='/dev/ttyUSB0')
     p.add_argument('-o')
     p.add_argument('-h', '--help', action='store_true')
@@ -159,14 +171,14 @@ def main():
         return
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     lines = talk(os.path.join(root, 'rk11', 'host_test.go'), args.talk)
-    if args.pack is None:
-        args.pack = 'guest/UNIX0.DSK' if args.talk == 'v6' else 'guest/RK0.DSK'
-    if not os.path.exists(args.pack) or os.path.getsize(args.pack) != PACK:
-        sys.exit('talk.py: %s is no pack of %d bytes' % (args.pack, PACK))
+    packs = args.pack or PACKS.get(args.talk, ['guest/RK0.DSK'])
+    for pack in packs:
+        if not os.path.exists(pack) or os.path.getsize(pack) != PACK:
+            sys.exit('talk.py: %s is no pack of %d bytes' % (pack, PACK))
     with tempfile.TemporaryDirectory() as tmp:
-        there, left = simh(args.simh, args.pack, lines, tmp)
+        there, left = simh(args.simh, packs, lines, tmp)
     began = time.time()
-    all_of_it = board(args.binary, args.port, lines)
+    all_of_it = board(args.binary, args.port, lines, PATIENCE.get(args.talk, 150))
     took = time.time() - began
 
     # What the program says before the machine begins is not the machine's:
@@ -179,7 +191,9 @@ def main():
     here = all_of_it[i:] if i >= 0 else all_of_it
     if args.o:
         os.makedirs(args.o, exist_ok=True)
-        for name, data in (('board.txt', all_of_it), ('simh.txt', there), ('simh.dsk', left)):
+        files = [('board.txt', all_of_it), ('simh.txt', there)]
+        files += [('simh%s.dsk' % (i or ''), pack) for i, pack in enumerate(left)]
+        for name, data in files:
             with open(os.path.join(args.o, name), 'wb') as f:
                 f.write(data)
     if here == there:
