@@ -43,6 +43,12 @@ mkdir -p "$root/tools"
 cd "$root/tools"
 
 fetch simh https://github.com/open-simh/simh.git "$simh"
+# Its FIS takes the first operand for 0 when it is negative, testing the
+# exponent of a word that is always 0 where it means the operand's, so that
+# -2.0 + 1.0 comes out 1.0. The SimH of github.com/simh/simh has the line as
+# it is meant, and so has this one.
+sed -i 's/(GET_SIGN (fac.h) \&\& (GET_EXP (fac.l) == 0))/(GET_SIGN (fac.h) \&\& (GET_EXP (fac.h) == 0))/' simh/PDP11/pdp11_fp.c
+grep -q '(GET_SIGN (fac.h) && (GET_EXP (fac.h) == 0))' simh/PDP11/pdp11_fp.c
 make -C simh pdp11 TESTS=0 NOVIDEO=1 NONETWORK=1
 
 fetch simtools https://github.com/simh/simtools.git "$simtools"
@@ -56,6 +62,6 @@ if ! echo "$unscii  unscii-16.hex" | sha256sum -c --status 2> /dev/null; then
 fi
 
 echo
-echo "SimH:    $(git -C simh log -1 --format='%h %ad' --date=short)  tools/simh/BIN/pdp11"
+echo "SimH:    $(git -C simh log -1 --format='%h %ad' --date=short), its FIS mended  tools/simh/BIN/pdp11"
 echo "macro11: $(git -C simtools log -1 --format='%h %ad' --date=short)  tools/simtools/crossassemblers/macro11/macro11"
 echo "Unscii:  2.1  tools/unscii-16.hex"

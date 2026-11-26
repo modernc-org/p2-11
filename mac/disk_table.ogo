@@ -6,7 +6,7 @@
 
 // DiskTable is what the program of mac/disk.mac leaves at DiskTableAt
 // when it halts, which is at DiskHalts, in the PDP-11/40 of SimH:
-// Open SIMH V4.1-0 Current git commit id: 87eb7d5e.
+// Open SIMH V4.1-0 Current git commit id: 87eb7d5e+uncommitted-changes.
 const (
 	DiskTableAt = 0o010000
 	DiskHalts   = 0o002440
