@@ -88,9 +88,9 @@ var rt11 = []line{
 // compared afterwards: the library the talk makes has the time it was made
 // at in it, and the swap file of RT-11 what memory held.
 var pascal = []line{
-	{"D 56=0\r\n\r\n.", "@RK1:BUILD\r"},
-	{"PASS2 PASS2,PASLIB\r\n\r\n.", "@PASCAL\r"},
-	{"SET USR NOSWAP\r\n\r\n.", "@HELLO\r"},
+	{"D 56=0\r\n\r\n.", "@RK1:PASCAL\r"},
+	{"SET USR NOSWAP\r\n\r\n.", "@BUILD\r"},
+	{"PASS2 PASS2,PASLIB\r\n\r\n.", "@HELLO\r"},
 	{"hello, world\r\n\r\n.", "@TOUR\r"},
 	{"colours in the set:  2\r\n\r\n.", "@ROOTS\r"},
 	{" 10    3.162278    3.162278    2.302585\r\n\r\n.", ""},

@@ -135,23 +135,9 @@ RT-11SJ  V04.00C
 
 The `.` is RT-11's prompt. Ctrl-] leaves the terminal.
 
-## 5. Build the compiler, once
+## 5. Make drive 1 the one files are on
 
-```
-.@RK1:BUILD
-```
-
-assembles the 111 sources of the runtime library with RT-11's own MACRO,
-makes a library of 110 of them, `PASLIB.OBJ`, and links the two passes of the
-compiler with it, `PASS1.SAV` and `PASS2.SAV`. Every module says `ERRORS
-DETECTED:  0`. On the board it takes four minutes and a quarter, about a
-hundred million instructions, most of them MACRO's. It needs doing once for a
-pack, and again for a pack made afresh. Compiling, linking and running an
-example then takes five seconds or so.
-
-## 6. Compile and run the examples
-
-Once RT-11 has begun, before the first compile:
+Every time RT-11 has begun:
 
 ```
 .@RK1:PASCAL
@@ -161,7 +147,25 @@ which makes drive 1 the one files are found on, and keeps RT-11's file
 service, the USR, where it is: without that a small program stops with
 `?PASCAL-F-No place to swap USR`.
 
-Then each example's command file compiles it, links it and runs it:
+## 6. Build the compiler, once
+
+```
+.@BUILD
+```
+
+assembles the 111 sources of the runtime library with RT-11's own MACRO,
+makes a library of 110 of them, `PASLIB.OBJ`, and links the two passes of the
+compiler with it, `PASS1.SAV` and `PASS2.SAV`. Every module says `ERRORS
+DETECTED:  0`. On the board it takes four minutes and a quarter, about a
+hundred million instructions, most of them MACRO's. It needs doing once for a
+pack, and again for a pack made afresh. Until it is done, a compile stops at
+its first line with `?KMON-F-File not found DK:PASS1.SAV`, PASS1 being the
+compiler's first pass. Compiling, linking and running an example then takes
+five seconds or so.
+
+## 7. Compile and run the examples
+
+Each example's command file compiles it, links it and runs it:
 
 ```
 .@HELLO
@@ -176,7 +180,7 @@ recurse. `ROOTS` computes in REAL. `MAZE` is the kit's own, by Earl Chew: a
 maze of 8 by 20 drawn in characters, and its way through, a different one each
 time.
 
-## 7. Your own program
+## 8. Your own program
 
 A program is compiled in two passes, linked, and run:
 
